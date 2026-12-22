@@ -1,0 +1,8 @@
+{
+  "uuid": "puls@local",
+  "name": "Puls — tizim monitoringi va RAM himoyachisi",
+  "description": "Panelda CPU, RAM, disk, tarmoq va harorat. RAM to'lganda ishlatilmayotgan ilovalarni yopishni taklif qiladi yoki o'zi yopadi.",
+  "settings-schema": "org.gnome.shell.extensions.puls",
+  "shell-version": ["48", "49", "50"],
+  "version-name": "1.0"
+}

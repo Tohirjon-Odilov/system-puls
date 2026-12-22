@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <enum id="org.gnome.shell.extensions.puls.mode">
+    <value nick="off" value="0"/>
+    <value nick="suggest" value="1"/>
+    <value nick="auto" value="2"/>
+  </enum>
+  <schema id="org.gnome.shell.extensions.puls" path="/org/gnome/shell/extensions/puls/">
+    <key name="mode" enum="org.gnome.shell.extensions.puls.mode"><default>'suggest'</default></key>
+    <key name="ram-threshold" type="i"><range min="50" max="98"/><default>85</default></key>
+    <key name="idle-minutes" type="i"><range min="1" max="1440"/><default>30</default></key>
+    <key name="min-app-mb" type="i"><range min="20" max="8192"/><default>200</default></key>
+    <key name="cpu-limit" type="i"><range min="1" max="100"/><default>5</default></key>
+    <key name="cooldown-minutes" type="i"><range min="1" max="240"/><default>10</default></key>
+    <key name="countdown-seconds" type="i"><range min="5" max="300"/><default>30</default></key>
+    <key name="quit-tray-apps" type="b"><default>true</default></key>
+    <key name="protected-apps" type="as">
+      <default>['org.gnome.Ptyxis.desktop', 'org.gnome.Terminal.desktop', 'org.gnome.Console.desktop', 'kitty.desktop', 'Alacritty.desktop', 'com.mitchellh.ghostty.desktop', 'org.wezfurlong.wezterm.desktop', 'com.anthropic.Claude.desktop', 'e-imzo-E-IMZO.desktop']</default>
+    </key>
+    <key name="disk-warn" type="i"><range min="50" max="100"/><default>90</default></key>
+    <key name="disk-mount" type="s"><default>'/'</default></key>
+    <key name="interval" type="i"><range min="1" max="10"/><default>2</default></key>
+    <key name="position" type="s"><choices><choice value="left"/><choice value="center"/><choice value="right"/></choices><default>'right'</default></key>
+    <key name="show-cpu" type="b"><default>true</default></key>
+    <key name="show-temp" type="b"><default>false</default></key>
+    <key name="show-ram" type="b"><default>true</default></key>
+    <key name="show-swap" type="b"><default>false</default></key>
+    <key name="show-disk" type="b"><default>true</default></key>
+    <key name="show-net" type="b"><default>true</default></key>
+  </schema>
+</schemalist>

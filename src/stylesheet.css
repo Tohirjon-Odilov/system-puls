@@ -1,0 +1,29 @@
+.puls-panel { spacing: 12px; }
+.puls-cell { spacing: 5px; }
+.puls-caption { font-size: 0.82em; font-weight: normal; }
+.puls-num { font-feature-settings: "tnum"; }
+.puls-num-cpu { min-width: 2.3em; text-align: right; }
+.puls-num-net { min-width: 12em; text-align: right; }
+
+.puls-warn { color: #f5c211; }
+.puls-crit { color: #ff7b63; }
+
+.puls-menu { min-width: 410px; max-width: 460px; }
+.puls-grid { spacing: 12px; }
+.puls-line { spacing: 26px; }
+.puls-tile { spacing: 6px; }
+.puls-graph { height: 36px; }
+.puls-bar { height: 6px; }
+.puls-dim { font-size: 0.88em; padding-bottom: 2px; font-feature-settings: "tnum"; }
+.puls-value { font-weight: bold; font-feature-settings: "tnum"; }
+.puls-name { font-weight: normal; }
+.puls-app { spacing: 10px; }
+
+.puls-icon-button { padding: 6px; border-radius: 99px; }
+.puls-icon-button:hover, .puls-icon-button:focus { background-color: st-transparentize(-st-accent-color, 0.6); }
+
+.puls-modes { spacing: 8px; }
+.puls-mode-row { spacing: 6px; }
+.puls-mode { padding: 7px 10px; border-radius: 8px; background-color: rgba(128,128,128,0.22); }
+.puls-mode:hover, .puls-mode:focus { background-color: rgba(128,128,128,0.38); }
+.puls-mode:checked { background-color: -st-accent-color; color: -st-accent-fg-color; }
