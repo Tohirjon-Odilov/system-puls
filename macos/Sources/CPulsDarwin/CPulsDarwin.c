@@ -343,7 +343,7 @@ int32_t puls_read_procs(PulsRawProc **out_procs) {
         item.ticks = 0;
         item.phys_bytes = 0;
 
-        rusage_info_v2 ri;
+        struct rusage_info_v2 ri;
         if (proc_pid_rusage(pid, RUSAGE_INFO_V2, (rusage_info_t *)&ri) == 0) {
             item.phys_bytes = ri.ri_phys_footprint;
             item.ticks = mach_to_centisec(ri.ri_user_time + ri.ri_system_time, tb);
@@ -556,7 +556,7 @@ int32_t puls_read_listening_sockets(PulsRawSocket **out_sockets) {
                     proc_name(pid, comm, (uint32_t)(sizeof(comm) - 1));
                     comm[sizeof(comm) - 1] = '\0';
                 }
-                rusage_info_v2 ri;
+                struct rusage_info_v2 ri;
                 if (proc_pid_rusage(pid, RUSAGE_INFO_V2, (rusage_info_t *)&ri) == 0) {
                     physBytes = ri.ri_phys_footprint;
                 }
