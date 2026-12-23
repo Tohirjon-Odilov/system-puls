@@ -1,2 +1,8 @@
 gschemas.compiled
 *.zip
+.DS_Store
+.build/
+macos/.build/
+macos/build/
+*.app
+

@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Puls'ni o'rnatish: ./install.sh     O'chirib tashlash: ./install.sh --uninstall
 set -euo pipefail
+
+if [[ "$(uname -s)" == 'Darwin' ]]; then
+    exec "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/macos/install.sh" "$@"
+fi
+
 uuid='puls@local'
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/src"
 dest="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/$uuid"
