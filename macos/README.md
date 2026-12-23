@@ -99,6 +99,7 @@ Puls **Screen Recording** yoki **Accessibility** ruxsatlarini so'ramaydi:
 - **Tarmoq:** `NET_RT_IFLIST2` (64-bit hisoblagich) orqali faqat haqiqiy `en0`, `en1`, ... Wi-Fi/Ethernet qurilmalar sanaladi (`utun*` VPN, `awdl0` AirDrop, `bridge*` kabi virtual interfeyslar trafikni ikki barobar ko'paytirib yubormaydi).
 - **Disk:** APFS'ning bo'shatilishi mumkin bo'lgan kesh/snapshot hajmini (`volumeAvailableCapacityForImportantUsageKey`) hisobga oladi — Finder ko'rsatgan bo'sh joy bilan mos tushadi.
 - **Harorat:** `AppleSMC` (`IOKit`) orqali o'qiladi (sukut bo'yicha o'chiq, **Sozlamalar → Panel → CPU harorati** orqali yoqiladi).
+- **Portlar (`Portlar` tabi):** `lsof` chaqirmasdan, to'g'ridan-to'g'ri yadro `libproc` (`PROC_PIDFDSOCKETINFO` + `PROC_PIDVNODEPATHINFO`) orqali `< 2 ms` ichida barcha tinglanayotgan TCP portlar va ularning ishchi loyiha papkasini o'qiydi. Shuningdek Homebrew, Docker Desktop va OrbStack yo'llaridan `docker` ni o'zi topib, konteyner portlarini birlashtiradi (`×` bosilganda Docker Desktop VM emas, faqat o'sha konteyner `docker stop` bilan to'xtatiladi; macOS `ControlCenter` / AirPlay `:5000` va `:7000` tizim xizmatlari esa xavfsiz himoyalanadi).
 
 ---
 

@@ -245,3 +245,169 @@ export function fmtIdle(ms) {
         return `${h} soat oldin ishlatilgan`;
     return `${Math.floor(h / 24)} kun oldin ishlatilgan`;
 }
+
+export const EPHEMERAL_PORT = 32768;
+
+export function normalizeHost(raw) {
+    const h = (raw ?? '').trim().replace(/^\[|\]$/g, '').split('%')[0];
+    if (!h || h === '0.0.0.0' || h === '::' || h === '*' || h === '::ffff:0.0.0.0')
+        return '0.0.0.0';
+    if (h === '::1' || h.startsWith('127.') || h.startsWith('::ffff:127.'))
+        return '127.0.0.1';
+    return h;
+}
+
+export function projectFromCwd(cwd, home = '') {
+    if (!cwd)
+        return '';
+    const clean = cwd.replace(/\/+$/, '');
+    const cleanHome = home.replace(/\/+$/, '');
+    if (!clean || clean === cleanHome || clean === '/tmp' || clean === '/var' || clean === '/usr')
+        return '';
+    const idx = clean.lastIndexOf('/');
+    return idx >= 0 ? clean.slice(idx + 1) : clean;
+}
+
+/** `docker ps --format '{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Ports}}'` natijasini ajratadi. */
+export function parseDockerPorts(text) {
+    const out = new Map();
+    for (const line of text.split('\n')) {
+        if (!line.trim())
+            continue;
+        const [containerId = '', name = '', image = '', portsStr = ''] = line.split('\t');
+        if (!containerId || !portsStr)
+            continue;
+        for (const part of portsStr.split(',')) {
+            const m = part.trim().match(/^(?:(\[[^\]]+\]|[^:]+):)?(\d+)(?:-(\d+))?->(\d+)(?:-\d+)?\/tcp$/);
+            if (!m)
+                continue;
+            const host = normalizeHost(m[1] ?? '0.0.0.0');
+            const startPort = Number(m[2]);
+            const endPort = m[3] ? Number(m[3]) : startPort;
+            const baseTarget = Number(m[4]);
+            for (let p = startPort; p <= endPort && p - startPort < 64; p++) {
+                const prev = out.get(p);
+                out.set(p, {
+                    port: p,
+                    host: prev?.host === '0.0.0.0' ? '0.0.0.0' : host,
+                    containerId,
+                    name,
+                    image,
+                    targetPort: baseTarget + (p - startPort),
+                });
+            }
+        }
+    }
+    return out;
+}
+
+/** `ss -tlnpH` natijasidan tinglanayotgan TCP portlar va ularning asl egasi. */
+export function parseListeningSockets(text, procs = null) {
+    const list = [];
+    for (const line of text.split('\n')) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('LISTEN'))
+            continue;
+        const cols = trimmed.split(/\s+/);
+        const local = cols[3] ?? '';
+        const colon = local.lastIndexOf(':');
+        if (colon < 0)
+            continue;
+        const port = Number(local.slice(colon + 1));
+        if (!Number.isInteger(port) || port <= 0 || port > 65535)
+            continue;
+        const host = normalizeHost(local.slice(0, colon));
+
+        const owners = [];
+        const rest = cols.slice(5).join(' ');
+        for (const m of rest.matchAll(/\("([^"]+)",pid=(\d+),fd=\d+\)/g))
+            owners.push({comm: m[1], pid: Number(m[2])});
+
+        let chosen = {comm: '', pid: 0};
+        if (owners.length === 1) {
+            chosen = owners[0];
+        } else if (owners.length > 1) {
+            const pidSet = new Set(owners.map(o => o.pid));
+            if (procs) {
+                const roots = owners.filter(o => !pidSet.has(procs.get(o.pid)?.ppid ?? -1));
+                chosen = roots[roots.length - 1] ?? owners[owners.length - 1];
+            } else {
+                chosen = owners[owners.length - 1];
+            }
+        }
+        list.push({port, host, pid: chosen.pid, comm: chosen.comm});
+    }
+    return list;
+}
+
+/** Lokal soketlar va Docker konteyner portlarini birlashtiradi va saralaydi. */
+export function mergePorts(sockets, dockerMap, metaByPid = new Map()) {
+    const byPort = new Map();
+
+    for (const [port, d] of dockerMap) {
+        byPort.set(port, {
+            port,
+            host: d.host,
+            kind: 'docker',
+            name: d.name,
+            project: '',
+            image: d.image,
+            targetPort: d.targetPort,
+            pid: 0,
+            start: 0,
+            containerId: d.containerId,
+            ram: 0,
+            protected: false,
+            primary: true,
+            canStop: true,
+        });
+    }
+
+    for (const s of sockets) {
+        if (dockerMap.has(s.port))
+            continue;
+        const prev = byPort.get(s.port);
+        const host = prev?.host === '0.0.0.0' || s.host === '0.0.0.0' ? '0.0.0.0' : s.host;
+        if (prev && (prev.pid > 0 || s.pid === 0)) {
+            prev.host = host;
+            continue;
+        }
+        const meta = s.pid > 0 ? metaByPid.get(s.pid) : null;
+        const hasPid = s.pid > 0;
+        const isInternal = Boolean(meta?.internal);
+        const isProtected = Boolean(meta?.protected);
+        const name = meta?.name || s.comm || (hasPid ? `PID ${s.pid}` : 'Tizim xizmati');
+        byPort.set(s.port, {
+            port: s.port,
+            host,
+            kind: hasPid ? 'process' : 'system',
+            name,
+            project: meta?.project ?? '',
+            image: '',
+            targetPort: 0,
+            pid: s.pid,
+            start: meta?.start ?? 0,
+            containerId: '',
+            ram: meta?.ram ?? 0,
+            protected: isProtected,
+            primary: hasPid && s.port < EPHEMERAL_PORT && !isInternal,
+            canStop: s.pid > 1 && !isProtected && !isInternal,
+        });
+    }
+
+    return [...byPort.values()].sort((a, b) => a.port - b.port);
+}
+
+export function filterPorts(ports, query = '', showAll = false) {
+    const q = query.trim().toLowerCase().replace(/^:/, '');
+    if (!q)
+        return showAll ? ports : ports.filter(p => p.primary);
+    return ports.filter(p =>
+        String(p.port).includes(q) ||
+        p.name.toLowerCase().includes(q) ||
+        p.project.toLowerCase().includes(q) ||
+        p.image.toLowerCase().includes(q) ||
+        p.host.toLowerCase().includes(q) ||
+        (p.pid > 0 && String(p.pid).includes(q)));
+}
+

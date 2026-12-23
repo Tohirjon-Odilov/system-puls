@@ -48,8 +48,29 @@ int32_t puls_read_audio_pids(int32_t **out_pids, bool *out_known);
 
 void puls_free_pids(int32_t *pids);
 
+typedef struct {
+    int32_t port;
+    int32_t pid;
+    int32_t ppid;
+    uint64_t start_sec;
+    uint64_t phys_bytes;
+    char host[64];
+    char comm[64];
+    char cwd[1024];
+} PulsRawSocket;
+
+/// Tinglanayotgan (LISTEN) barcha TCP soketlarni o'qiydi. Qaytgan massivni `puls_free_sockets` bilan bo'shating.
+int32_t puls_read_listening_sockets(PulsRawSocket **out_sockets);
+
+void puls_free_sockets(PulsRawSocket *sockets);
+
+static inline const char *puls_socket_host(const PulsRawSocket *s) { return s->host; }
+static inline const char *puls_socket_comm(const PulsRawSocket *s) { return s->comm; }
+static inline const char *puls_socket_cwd(const PulsRawSocket *s) { return s->cwd; }
+
 #ifdef __cplusplus
 }
 #endif
 
 #endif
+

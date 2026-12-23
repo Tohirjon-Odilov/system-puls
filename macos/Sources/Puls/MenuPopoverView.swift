@@ -200,6 +200,78 @@ struct AppRowView: View {
     }
 }
 
+struct PortRowView: View {
+    let item: PortItem
+    let isStopping: Bool
+    let onStop: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(":\(item.port)")
+                .font(.system(size: 11.5, weight: .bold).monospacedDigit())
+                .frame(minWidth: 50)
+                .padding(.vertical, 3)
+                .padding(.horizontal, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color.primary.opacity(0.08))
+                )
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.project.isEmpty ? item.name : "\(item.name) · \(item.project)")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+
+            Button(action: onStop) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle((item.canStop && !isStopping) ? .secondary : .quaternary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!item.canStop || isStopping)
+            .help("Port :\(item.port) (\(item.name)) ni to'xtatish")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.primary.opacity(0.001))
+        )
+    }
+
+    private var subtitle: String {
+        if isStopping {
+            return "to'xtatilmoqda…"
+        }
+        switch item.kind {
+        case .docker:
+            let arrow = (item.targetPort > 0 && item.targetPort != item.port) ? " → \(item.targetPort)" : ""
+            return "Docker · \(item.image)\(arrow) · \(item.host)"
+        case .process:
+            let mem = item.ram >= MIB ? " · \(fmtBytes(item.ram))" : ""
+            let prot = item.isProtected ? " · himoyalangan" : ""
+            return "\(item.host) · PID \(item.pid)\(mem)\(prot)"
+        case .system:
+            return "\(item.host) · tizim xizmati"
+        }
+    }
+}
+
+private enum MenuTab: String, Identifiable {
+    case apps
+    case ports
+    var id: String { rawValue }
+}
+
 public final class PopoverSession: ObservableObject {
     @Published public var openGeneration: Int = 0
     public init() {}
@@ -209,19 +281,25 @@ public struct MenuPopoverView: View {
     @ObservedObject var settings: PulsSettings
     @ObservedObject var metrics: MetricsCollector
     @ObservedObject var tracker: AppTracker
+    @ObservedObject var portTracker: PortTracker
     @ObservedObject var ramGuard: Guard
     @ObservedObject var session: PopoverSession
 
     let onOpenPreferences: () -> Void
     let onClosePopover: () -> Void
 
+    @State private var selectedTab: MenuTab = .apps
     @State private var frozenIds: [String] = []
     @State private var closingIds: Set<String> = []
+    @State private var portQuery: String = ""
+    @State private var showAllPorts: Bool = false
+    @State private var stoppingPorts: Set<Int> = []
 
     public init(
         settings: PulsSettings,
         metrics: MetricsCollector,
         tracker: AppTracker,
+        portTracker: PortTracker,
         ramGuard: Guard,
         session: PopoverSession,
         onOpenPreferences: @escaping () -> Void,
@@ -230,6 +308,7 @@ public struct MenuPopoverView: View {
         self.settings = settings
         self.metrics = metrics
         self.tracker = tracker
+        self.portTracker = portTracker
         self.ramGuard = ramGuard
         self.session = session
         self.onOpenPreferences = onOpenPreferences
@@ -246,23 +325,28 @@ public struct MenuPopoverView: View {
 
             Divider()
 
-            appsSection
+            tabPicker
 
-            Divider()
-
-            modeSection
+            if selectedTab == .apps {
+                appsSection
+                Divider()
+                modeSection
+            } else {
+                portsSection
+            }
 
             Divider()
 
             footerSection
         }
         .padding(12)
-        .frame(width: 348)
+        .frame(width: 356)
         .onAppear {
             syncFrozenOrder(reset: true)
         }
         .onChange(of: session.openGeneration) { _, _ in
             closingIds.removeAll()
+            stoppingPorts.removeAll()
             syncFrozenOrder(reset: true)
         }
         .onChange(of: tracker.groups.map(\.id)) { _, _ in
@@ -475,6 +559,83 @@ public struct MenuPopoverView: View {
             .buttonStyle(.plain)
             .foregroundStyle(closable.isEmpty ? .secondary : .primary)
             .disabled(closable.isEmpty)
+        }
+    }
+
+    private var tabPicker: some View {
+        let primaryCount = portTracker.ports.filter(\.isPrimary).count
+        let portsTitle = primaryCount > 0 ? "Portlar (\(primaryCount))" : "Portlar"
+
+        return Picker("", selection: $selectedTab) {
+            Text("Ilovalar").tag(MenuTab.apps)
+            Text(portsTitle).tag(MenuTab.ports)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+    }
+
+    private var portsSection: some View {
+        let all = portTracker.ports
+        let primaryCount = all.filter(\.isPrimary).count
+        let allLabel = all.count > primaryCount ? "Barchasi (\(all.count))" : "Barchasi"
+        let filtered = filterPorts(all, query: portQuery, showAll: showAllPorts)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                TextField("Port yoki nom (3000, node)…", text: $portQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12))
+
+                if !portQuery.isEmpty {
+                    Button {
+                        portQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Toggle(allLabel, isOn: $showAllPorts)
+                    .toggleStyle(.button)
+                    .controlSize(.small)
+                    .font(.system(size: 11))
+            }
+
+            if !portTracker.hasSampled && all.isEmpty {
+                Text("Hisoblanmoqda…")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 8)
+            } else if filtered.isEmpty {
+                Text(!portQuery.trimmingCharacters(in: .whitespaces).isEmpty
+                     ? "Mos port topilmadi"
+                     : "Hozir ochiq dev/Docker portlar yo'q")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 8)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(filtered) { item in
+                            PortRowView(
+                                item: item,
+                                isStopping: stoppingPorts.contains(item.port),
+                                onStop: {
+                                    stoppingPorts.insert(item.port)
+                                    Task {
+                                        await portTracker.stop(item)
+                                        stoppingPorts.remove(item.port)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+                .frame(maxHeight: 280)
+            }
         }
     }
 

@@ -4,10 +4,8 @@ import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import {parseProcs, assignOwners, sumUsage, parseStreams} from './core.js';
+import {run} from './metrics.js';
 
-Gio._promisify(Gio.Subprocess.prototype, 'communicate_async');
-
-const decoder = new TextDecoder();
 const PROC_CMD = 'cat /proc/[0-9]*/stat 2>/dev/null; ' +
     'exec grep -shE "^(Pid|RssAnon|VmSwap):" /proc/[0-9]*/status';
 
@@ -19,13 +17,6 @@ const WINDOW_TYPES = [
 ];
 
 export const now = () => GLib.get_monotonic_time() / 1000;
-
-async function run(argv, cancellable) {
-    const proc = Gio.Subprocess.new(argv,
-        Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
-    const [out] = await proc.communicate_async(null, cancellable);
-    return decoder.decode(out.toArray());
-}
 
 /** Joriy ish stolida ko'rinib turgan (to'liq yopilib qolmagan) ilovalar. */
 function visibleApps(tracker) {
@@ -105,6 +96,7 @@ export class AppTracker {
 
         const t = now();
         const procs = parseProcs(procText);
+        this.procs = procs;
         const {groups, windowPids} = this._collect(t);
         const owner = assignOwners(procs, windowPids);
         // Yadro CPU vaqtini 10 ms birlikda sanaydi, juda qisqa oraliqda natija aldaydi.

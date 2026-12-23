@@ -71,5 +71,33 @@ eq('qisqa sakrash', t.update(true, 52000), false);
 eq('isHigh', [C.Trigger.isHigh(85, 0, 85), C.Trigger.isHigh(75, 6, 85), C.Trigger.isHigh(50, 9, 85)], [true, true, false]);
 eq('format', [C.fmtPair(22.84 * C.GIB, 30.5 * C.GIB), C.fmtPair(169 * C.GIB, 233 * C.GIB), C.fmtBytes(1.25 * C.GIB), C.fmtRate(7.3 * 1024), C.fmtRate(16.8 * 1024), C.fmtRate(1010 * 1024), C.fmtRate(12.5 * C.MIB)],
     ['22.8/30.5G', '169/233G', '1.3 GB', '7.3 KB/s', '16.8 KB/s', '1.0 MB/s', '12.5 MB/s']);
+
+const docker = C.parseDockerPorts([
+    'e8bcf2\tsozly-grafana\tgrafana/grafana:11.2.0\t0.0.0.0:3000->3000/tcp, [::]:3000->3000/tcp',
+    '7c9df7\tdebt-crm-web\tdebt-crm-web\t80/tcp, 127.0.0.1:8090->8080/tcp',
+].join('\n'));
+eq('docker portlar', [docker.get(3000).name, docker.get(3000).host, docker.get(8090).targetPort, docker.has(80)],
+    ['sozly-grafana', '0.0.0.0', 8080, false]);
+
+const ss = C.parseListeningSockets([
+    'LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*',
+    'LISTEN 0 4096 0.0.0.0:3000 0.0.0.0:*',
+    'LISTEN 0 511 127.0.0.1:4200 0.0.0.0:* users:(("node",pid=83049,fd=28))',
+    'LISTEN 0 10 127.0.0.1:42977 0.0.0.0:* users:(("ss",pid=99,fd=61),("bash",pid=31,fd=61),("browser",pid=30,fd=61))',
+    'LISTEN 0 4096 [::ffff:127.0.0.1]:64443 *:* users:(("E-IMZO",pid=89830,fd=82))',
+].join('\n'), procs);
+eq('ss meros fd asl egasi', ss.find(x => x.port === 42977), {port: 42977, host: '127.0.0.1', pid: 30, comm: 'browser'});
+
+const merged = C.mergePorts(ss, docker, new Map([
+    [83049, {project: C.projectFromCwd('/home/u/IdeaProjects/hrm-mono', '/home/u'), ram: 180 * C.MIB}],
+    [89830, {protected: true}],
+]));
+eq('asosiy portlar', C.filterPorts(merged, '', false).map(p => [p.port, p.kind, p.name, p.project]),
+    [[3000, 'docker', 'sozly-grafana', ''], [4200, 'process', 'node', 'hrm-mono'], [8090, 'docker', 'debt-crm-web', '']]);
+eq('qidiruv yashirin portni ham topadi', C.filterPorts(merged, ':64443', false).map(p => [p.name, p.canStop]),
+    [['E-IMZO', false]]);
+eq('barchasi rejimi', C.filterPorts(merged, '', true).length, 6);
+
 print(failed ? `${failed} ta xato` : 'Hammasi o\'tdi');
 System.exit(failed ? 1 : 0);
+

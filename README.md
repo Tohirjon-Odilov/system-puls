@@ -12,13 +12,10 @@
   - RAM sarfi (`ishlatilgan/jami GB`) va ixtiyoriy Swap
   - Disk bandligi (`ishlatilgan/jami GB`) va to'lish ogohlantirishi
   - Ko'rsatkichlar xavfli chegaraga yaqinlashganda **to'q sariq**, to'lganda **qizil** rangga kiradi
-- **Ochiladigan menyuda:**
+- **Ochiladigan menyuda (`Ilovalar` va `Portlar` tablari):**
   - Oxirgi 60 ta o'lchov bo'yicha jonli **CPU va RAM grafiklari**, Swap hamda Disk chiziqlari
-  - Eng ko'p RAM olayotgan ochiq ilovalar ro'yxati (bola jarayonlari bilan birga yig'ilgan holda)
-  - Har bir ilova oxirgi marta qachon ishlatilgani yoki nima sababdan yopib bo'lmasligi izohi
-  - Ilovani bir bosishda oldinga chiqarish, **qulflash** (himoyalash) yoki **xavfsiz yopish**
-  - Ishlatilmayotgan barcha ilovalarni bitta tugma bilan yopib, qancha RAM bo'shashini oldindan ko'rish
-  - Himoyachi rejimini (`O'chiq` / `Taklif` / `Avtomatik`) menyudan turib almashtirish
+  - **Ilovalar bo'limida:** eng ko'p RAM olayotgan ochiq ilovalar (bola jarayonlari bilan birga), oxirgi ishlatilgan vaqti, bir bosishda oldinga chiqarish, **qulflash (`🔒`)** yoki **xavfsiz yopish (`×`)**, barcha bo'sh ilovalarni bir yo'la yopish va himoyachi rejimini (`O'chiq` / `Taklif` / `Avtomatik`) almashtirish
+  - **Portlar bo'limida:** lokal dev-serverlar (`:3000`, `:4200`, `:5173`, `:8080` va h.k. — loyiha papkasi nomi bilan, masalan `node · hrm-mono`) hamda **Docker konteyner portlari** (`sozly-grafana`, `postgres` va h.k.), tezkor qidiruv, `Barchasi` filtri va bir bosishda portni bo'shatish (`×` — jarayonni to'xtatish yoki `docker stop`)
 
 ---
 
@@ -132,17 +129,30 @@ Sozlamalarni menyuning pastki qismidagi **Sozlamalar** tugmasi orqali o'zgartiri
 
 ---
 
+## Portlarni boshqarish (`Portlar` tabi)
+
+Menyudagi **`Portlar`** bo'limi dasturchilar uchun band qolib ketgan portlarni tez topish va bo'shatishga mo'ljallangan:
+
+- **Lokal dev-serverlar:** `node`, `python`, `java`, `go`, `bun`, `php` va boshqa jarayonlar qaysi loyiha papkasidan ishga tushirilgani bilan birga chiqadi (masalan, `:4200  node · hrm-mono`). `×` bosilganda avval odatiy `SIGTERM` yuboriladi; jarayon qotib qolgan bo'lsa 2 soniyadan keyin port majburan bo'shatiladi (ota Terminal yoki IDE yopilmaydi).
+- **Docker konteynerlari:** Konteyner tashqariga chiqargan portlar (`0.0.0.0:3000->3000/tcp`, `127.0.0.1:8090->8080/tcp`) avtomatik aniqlanadi. `×` bosilganda Docker daemon emas, faqat o'sha konteyner (`docker stop`) to'xtatiladi.
+- **Toza ro'yxat + qidiruv:** Sukut bo'yicha faqat asosiy dev va Docker portlari (`< 32768`) ko'rsatiladi — IDE va tizimning vaqtinchalik ichki portlari ro'yxatni to'ldirib yubormaydi. Qidiruv maydoniga port raqami yoki nom yozilsa (masalan `64443` yoki `postgres`), yashirin portlar orasidan ham topadi; **`Barchasi`** tugmasi esa hamma tinglanayotgan portlarni ko'rsatadi.
+- **Xavfsizlik:** Tizim xizmatlari (`root`, `ControlCenter`, `gnome-shell`) va himoyalangan GUI ilovalar (`E-IMZO` kabi) tasodifan o'chirib yuborilmasligi uchun ularning `×` tugmasi bloklanadi.
+- **0% fon yuklamasi:** Portlar faqat menyu ochilgandagina tekshiriladi.
+
+---
+
 ## Loyiha tuzilishi va testlar
 
 ```text
 system-puls/
 ├── install.sh                 # Universal o'rnatish skripti (Linux va macOS)
 ├── src/                       # Linux (GNOME Shell 48–50 kengaytmasi, GJS)
-│   ├── core.js                # Sof mantiq va parserlar
+│   ├── core.js                # Sof mantiq va parserlar (RAM, jarayon, port)
 │   ├── metrics.js             # /proc va /sys o'lchovlari
 │   ├── apps.js                # Ochiq ilovalar, PipeWire ovoz va oyna ko'rinishi
+│   ├── ports.js               # Tinglanayotgan TCP portlar va Docker konteynerlar
 │   ├── guard.js               # RAM himoyachisi va bildirishnomalar
-│   ├── indicator.js           # Panel ko'rsatkichi va ochiladigan menyu
+│   ├── indicator.js           # Panel ko'rsatkichi, Ilovalar va Portlar menyusi
 │   ├── prefs.js               # Libadwaita sozlamalar oynasi
 │   └── schemas/               # GSettings sxemasi
 ├── tests/
@@ -155,8 +165,8 @@ system-puls/
     ├── README.md              # macOS uchun batafsil qo'llanma
     ├── Sources/
     │   ├── PulsCore/          # Sof mantiq (Core.swift)
-    │   ├── CPulsDarwin/       # Mach, sysctl, libproc, AppleSMC, CoreAudio (C)
-    │   └── Puls/              # AppKit/SwiftUI Menu Bar ilovasi
+    │   ├── CPulsDarwin/       # Mach, sysctl, libproc soketlar, AppleSMC, CoreAudio (C)
+    │   └── Puls/              # AppKit/SwiftUI Menu Bar ilovasi (Ilovalar + Portlar)
     └── Tests/
         └── PulsCoreTests/     # XCTest unit-testlari
 ```

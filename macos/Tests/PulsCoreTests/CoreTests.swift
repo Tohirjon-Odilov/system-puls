@@ -98,4 +98,44 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(fmtIdle(5 * 60_000), "5 daqiqa oldin ishlatilgan")
         XCTAssertEqual(fmtIdle(2 * 3_600_000), "2 soat oldin ishlatilgan")
     }
+
+    func testPorts() {
+        let dockerText = [
+            "e8bcf2\tsozly-grafana\tgrafana/grafana:11.2.0\t0.0.0.0:3000->3000/tcp, [::]:3000->3000/tcp",
+            "7c9df7\tdebt-crm-web\tdebt-crm-web\t80/tcp, 127.0.0.1:8090->8080/tcp",
+        ].joined(separator: "\n")
+        let docker = parseDockerPorts(dockerText)
+        XCTAssertEqual(docker[3000]?.name, "sozly-grafana")
+        XCTAssertEqual(docker[3000]?.host, "0.0.0.0")
+        XCTAssertEqual(docker[8090]?.targetPort, 8080)
+        XCTAssertNil(docker[80])
+
+        let sockets = [
+            ListeningSocket(port: 53, host: "127.0.0.53%lo", pid: 0, comm: ""),
+            ListeningSocket(port: 3000, host: "0.0.0.0", pid: 500, comm: "com.docker.backend"),
+            ListeningSocket(port: 4200, host: "127.0.0.1", pid: 83049, comm: "node"),
+            ListeningSocket(port: 64443, host: "::ffff:127.0.0.1", pid: 89830, comm: "E-IMZO"),
+        ]
+        let meta: [Int32: PidPortMeta] = [
+            83049: PidPortMeta(
+                project: projectFromCwd("/Users/u/IdeaProjects/hrm-mono", home: "/Users/u"),
+                ram: 180 * MIB
+            ),
+            89830: PidPortMeta(isProtected: true),
+        ]
+
+        let merged = mergePorts(sockets: sockets, dockerMap: docker, metaByPid: meta)
+        let primary = filterPorts(merged, query: "", showAll: false)
+        XCTAssertEqual(primary.map(\.port), [3000, 4200, 8090])
+        XCTAssertEqual(primary[0].kind, .docker)
+        XCTAssertEqual(primary[1].project, "hrm-mono")
+
+        let searchHidden = filterPorts(merged, query: ":64443", showAll: false)
+        XCTAssertEqual(searchHidden.count, 1)
+        XCTAssertEqual(searchHidden[0].name, "E-IMZO")
+        XCTAssertFalse(searchHidden[0].canStop)
+
+        XCTAssertEqual(filterPorts(merged, query: "", showAll: true).count, 5)
+    }
 }
+

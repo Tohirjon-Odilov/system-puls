@@ -447,6 +447,15 @@ public final class Guard: ObservableObject {
         let req = UNNotificationRequest(identifier: "puls-active", content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req) { _ in }
     }
+
+    public func notifyInfo(title: String, body: String) {
+        guard canUseSystemNotifications else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        let req = UNNotificationRequest(identifier: "puls-port-info", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req) { _ in }
+    }
 }
 
 private struct CloseTarget: Sendable {

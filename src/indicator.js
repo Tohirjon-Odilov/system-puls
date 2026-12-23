@@ -5,7 +5,7 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import {fmtBytes, fmtPair, fmtRate, fmtIdle, keepReason} from './core.js';
+import {fmtBytes, fmtPair, fmtRate, fmtIdle, keepReason, filterPorts, MIB} from './core.js';
 
 const HISTORY = 60;
 const MAX_ROWS = 8;
@@ -177,7 +177,7 @@ class PulsAppRow extends PopupMenu.PopupBaseMenuItem {
         this._group = group;
         const reason = keepReason(group, this._guard.options());
         this._mem.text = fmtBytes(group.anon);
-        const swap = group.swap > 50 * 1024 * 1024 ? `, swapda ${fmtBytes(group.swap)}` : '';
+        const swap = group.swap > 50 * MIB ? `, swapda ${fmtBytes(group.swap)}` : '';
         this._sub.text = this.closing
             ? 'yopilmoqda…'
             : (REASONS[reason] ?? fmtIdle(group.idleMs)) + swap;
@@ -193,14 +193,78 @@ class PulsAppRow extends PopupMenu.PopupBaseMenuItem {
     }
 });
 
+const PortRow = GObject.registerClass(
+class PulsPortRow extends St.BoxLayout {
+    _init(item, onStop) {
+        super._init({style_class: 'puls-port-row', x_expand: true, reactive: true, track_hover: true});
+        this._onStop = onStop;
+
+        this._badge = new St.Label({style_class: 'puls-port-badge', y_align: CENTER});
+        this.add_child(this._badge);
+
+        const text = new St.BoxLayout({orientation: VERTICAL, x_expand: true, y_align: CENTER});
+        this._title = new St.Label({style_class: 'puls-name'});
+        this._title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this._sub = new St.Label({style_class: 'puls-dim', opacity: DIM});
+        this._sub.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        text.add_child(this._title);
+        text.add_child(this._sub);
+        this.add_child(text);
+
+        this._stop = new St.Button({
+            style_class: 'puls-icon-button',
+            can_focus: true,
+            y_align: CENTER,
+            child: new St.Icon({icon_name: 'window-close-symbolic', icon_size: 16}),
+        });
+        this._stop.connect('clicked', () => {
+            if (this._item?.canStop)
+                this._onStop(this._item);
+        });
+        this.add_child(this._stop);
+
+        this.update(item, false);
+    }
+
+    update(item, stopping) {
+        this._item = item;
+        this._badge.text = `:${item.port}`;
+        this._title.text = item.project ? `${item.name} · ${item.project}` : item.name;
+
+        if (stopping) {
+            this._sub.text = "to'xtatilmoqda…";
+        } else if (item.kind === 'docker') {
+            const arrow = item.targetPort && item.targetPort !== item.port ? ` → ${item.targetPort}` : '';
+            this._sub.text = `Docker · ${item.image}${arrow} · ${item.host}`;
+        } else if (item.kind === 'process') {
+            const mem = item.ram >= MIB ? ` · ${fmtBytes(item.ram)}` : '';
+            const prot = item.protected ? ' · himoyalangan' : '';
+            this._sub.text = `${item.host} · PID ${item.pid}${mem}${prot}`;
+        } else {
+            this._sub.text = `${item.host} · tizim xizmati`;
+        }
+
+        const enabled = item.canStop && !stopping;
+        this._stop.reactive = enabled;
+        this._stop.can_focus = enabled;
+        this._stop.opacity = enabled ? 255 : 55;
+        this._stop.accessible_name = `Port :${item.port} (${item.name}) to'xtatish`;
+    }
+});
+
 export const Indicator = GObject.registerClass(
 class PulsIndicator extends PanelMenu.Button {
-    _init({settings, tracker, guard, openPreferences, onOpen}) {
+    _init({settings, tracker, ports, guard, openPreferences, onOpen}) {
         super._init(0.5, 'Puls');
         this._settings = settings;
         this._tracker = tracker;
+        this._ports = ports;
         this._guard = guard;
         this._rows = new Map();
+        this._portRows = new Map();
+        this._stoppingPorts = new Set();
+        this._tab = 'apps';
+        this._showAllPorts = false;
 
         this._box = new St.BoxLayout({style_class: 'puls-panel', y_align: CENTER});
         this.add_child(this._box);
@@ -213,8 +277,10 @@ class PulsIndicator extends PanelMenu.Button {
                     this._buildPanel();
                 else if (key === 'mode')
                     this._syncMode();
-                else
+                else {
                     this.refreshApps();
+                    this.refreshPorts();
+                }
             }, this);
         this.menu.connect('open-state-changed', (_m, open) => {
             if (!open)
@@ -223,6 +289,7 @@ class PulsIndicator extends PanelMenu.Button {
             // bosilib ketmasligi uchun.
             this._clearRows();
             this.refreshApps();
+            this.refreshPorts();
             onOpen();
         });
         this.connect('destroy', () => settings.disconnectObject(this));
@@ -279,20 +346,45 @@ class PulsIndicator extends PanelMenu.Button {
         stats.remove_style_pseudo_class('insensitive');
         this.menu.addMenuItem(stats);
 
-        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem('Ochiq ilovalar'));
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+
+        // ---- Bo'limlar (Ilovalar | Portlar) ----
+        const tabItem = new PopupMenu.PopupBaseMenuItem({
+            activate: false, reactive: false, can_focus: false,
+        });
+        const tabRow = new St.BoxLayout({x_expand: true, style_class: 'puls-tabs'});
+        tabRow.layout_manager.homogeneous = true;
+        this._tabAppsBtn = new St.Button({
+            label: 'Ilovalar', style_class: 'puls-mode', can_focus: true, x_expand: true,
+        });
+        this._tabPortsBtn = new St.Button({
+            label: 'Portlar', style_class: 'puls-mode', can_focus: true, x_expand: true,
+        });
+        this._tabAppsBtn.connect('clicked', () => this._setTab('apps'));
+        this._tabPortsBtn.connect('clicked', () => this._setTab('ports'));
+        tabRow.add_child(this._tabAppsBtn);
+        tabRow.add_child(this._tabPortsBtn);
+        tabItem.add_child(tabRow);
+        tabItem.remove_style_pseudo_class('insensitive');
+        this.menu.addMenuItem(tabItem);
+
+        // ---- 1-bo'lim: Ilovalar ----
+        this._appsTab = new PopupMenu.PopupMenuSection();
+        this.menu.addMenuItem(this._appsTab);
+
         this._appSection = new PopupMenu.PopupMenuSection();
-        this.menu.addMenuItem(this._appSection);
+        this._appsTab.addMenuItem(this._appSection);
         this._empty = new PopupMenu.PopupMenuItem("Hisoblanmoqda…", {reactive: false});
-        this.menu.addMenuItem(this._empty);
+        this._appsTab.addMenuItem(this._empty);
         this._closeAll = new PopupMenu.PopupMenuItem('');
         this._closeAll.connect('activate', () => {
             const list = this._closeList ?? [];
             if (list.length)
                 this._guard.close(list).catch(e => console.error(`Puls: ${e.message}`));
         });
-        this.menu.addMenuItem(this._closeAll);
+        this._appsTab.addMenuItem(this._closeAll);
 
-        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem("RAM to'lganda"));
+        this._appsTab.addMenuItem(new PopupMenu.PopupSeparatorMenuItem("RAM to'lganda"));
         const modeItem = new PopupMenu.PopupBaseMenuItem({
             activate: false, reactive: false, can_focus: false,
         });
@@ -312,11 +404,93 @@ class PulsIndicator extends PanelMenu.Button {
         modeBox.add_child(this._modeHint);
         modeItem.add_child(modeBox);
         modeItem.remove_style_pseudo_class('insensitive');
-        this.menu.addMenuItem(modeItem);
+        this._appsTab.addMenuItem(modeItem);
         this._syncMode();
+
+        // ---- 2-bo'lim: Portlar ----
+        this._portsTab = new PopupMenu.PopupMenuSection();
+        this.menu.addMenuItem(this._portsTab);
+
+        const toolbarItem = new PopupMenu.PopupBaseMenuItem({
+            activate: false, reactive: false, can_focus: false,
+        });
+        const toolbar = new St.BoxLayout({x_expand: true, style_class: 'puls-port-toolbar'});
+        this._portSearch = new St.Entry({
+            hint_text: 'Port yoki nom (3000, node)…',
+            style_class: 'puls-search',
+            can_focus: true,
+            reactive: true,
+            x_expand: true,
+        });
+        const searchText = this._portSearch.get_clutter_text();
+        searchText.connect('text-changed', () => this.refreshPorts());
+        searchText.connect('key-press-event', (_actor, event) => {
+            if (event.get_key_symbol() === Clutter.KEY_Escape && this._portSearch.text) {
+                this._portSearch.text = '';
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        this._portAllBtn = new St.Button({
+            label: 'Barchasi',
+            style_class: 'puls-mode puls-filter-btn',
+            can_focus: true,
+            y_align: CENTER,
+        });
+        this._portAllBtn.connect('clicked', () => {
+            this._showAllPorts = !this._showAllPorts;
+            this._showAllPorts
+                ? this._portAllBtn.add_style_pseudo_class('checked')
+                : this._portAllBtn.remove_style_pseudo_class('checked');
+            this.refreshPorts();
+        });
+        toolbar.add_child(this._portSearch);
+        toolbar.add_child(this._portAllBtn);
+        toolbarItem.add_child(toolbar);
+        toolbarItem.remove_style_pseudo_class('insensitive');
+        this._portsTab.addMenuItem(toolbarItem);
+
+        this._portListItem = new PopupMenu.PopupBaseMenuItem({
+            activate: false, reactive: false, can_focus: false,
+        });
+        this._portBox = new St.BoxLayout({
+            orientation: VERTICAL, x_expand: true, style_class: 'puls-port-list',
+        });
+        this._portScroll = new St.ScrollView({
+            style_class: 'puls-port-scroll',
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            overlay_scrollbars: true,
+            x_expand: true,
+            child: this._portBox,
+        });
+        this._portListItem.add_child(this._portScroll);
+        this._portListItem.remove_style_pseudo_class('insensitive');
+        this._portsTab.addMenuItem(this._portListItem);
+
+        this._portEmpty = new PopupMenu.PopupMenuItem('Hisoblanmoqda…', {reactive: false});
+        this._portsTab.addMenuItem(this._portEmpty);
+
+        this._setTab('apps');
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this.menu.addAction('Sozlamalar', openPreferences);
+    }
+
+    _setTab(tab) {
+        this._tab = tab;
+        const isApps = tab === 'apps';
+        isApps
+            ? this._tabAppsBtn.add_style_pseudo_class('checked')
+            : this._tabAppsBtn.remove_style_pseudo_class('checked');
+        !isApps
+            ? this._tabPortsBtn.add_style_pseudo_class('checked')
+            : this._tabPortsBtn.remove_style_pseudo_class('checked');
+        this._appsTab.actor.visible = isApps;
+        this._portsTab.actor.visible = !isApps;
+        if (!isApps)
+            this.refreshPorts();
     }
 
     _syncMode() {
@@ -406,5 +580,61 @@ class PulsIndicator extends PanelMenu.Button {
         this._closeAll.label.text = list.length
             ? `Ishlatilmayotgan ${list.length} ta ilovani yopish (≈${fmtBytes(list.reduce((a, g) => a + g.anon, 0))})`
             : "Hozir yopsa bo'ladigan ilova yo'q";
+    }
+
+    refreshPorts() {
+        if (!this.menu.isOpen || !this._ports)
+            return;
+
+        const all = this._ports.ports;
+        const primaryCount = all.filter(p => p.primary).length;
+        this._tabPortsBtn.label = primaryCount > 0 ? `Portlar (${primaryCount})` : 'Portlar';
+        this._portAllBtn.label = all.length > primaryCount ? `Barchasi (${all.length})` : 'Barchasi';
+
+        const query = this._portSearch.text ?? '';
+        const filtered = filterPorts(all, query, this._showAllPorts);
+        const wanted = new Set(filtered.map(p => p.port));
+
+        for (const [port, row] of this._portRows) {
+            if (!wanted.has(port)) {
+                row.destroy();
+                this._portRows.delete(port);
+            }
+        }
+
+        filtered.forEach((item, idx) => {
+            const stopping = this._stoppingPorts.has(item.port);
+            let row = this._portRows.get(item.port);
+            if (!row) {
+                row = new PortRow(item, target => this._stopPort(target));
+                this._portBox.add_child(row);
+                this._portRows.set(item.port, row);
+            } else {
+                row.update(item, stopping);
+            }
+            this._portBox.set_child_at_index(row, idx);
+        });
+
+        const hasRows = filtered.length > 0;
+        this._portListItem.visible = hasRows;
+        this._portEmpty.visible = !hasRows;
+        if (!hasRows) {
+            this._portEmpty.label.text = !this._ports.sampled
+                ? 'Hisoblanmoqda…'
+                : query.trim()
+                    ? 'Mos port topilmadi'
+                    : "Hozir ochiq dev/Docker portlar yo'q";
+        }
+    }
+
+    _stopPort(item) {
+        this._stoppingPorts.add(item.port);
+        this.refreshPorts();
+        this._ports.stop(item)
+            .catch(e => console.error(`Puls: ${e.message}`))
+            .finally(() => {
+                this._stoppingPorts.delete(item.port);
+                this.refreshPorts();
+            });
     }
 });

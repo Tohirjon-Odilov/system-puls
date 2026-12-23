@@ -9,11 +9,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settings: PulsSettings!
     private var metrics: MetricsCollector!
     private var tracker: AppTracker!
+    private var portTracker: PortTracker!
     private var ramGuard: Guard!
     private var menuBar: MenuBarController!
 
     private var timer: Timer? = nil
     private var lastSampleMs: Double = -.infinity
+    private var lastPortSampleMs: Double = -.infinity
     private var lastDiskMs: Double = -.infinity
     private var cancellables = Set<AnyCancellable>()
 
@@ -29,13 +31,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.menuBar?.openPopover()
             }
         )
+        portTracker = PortTracker(
+            tracker: tracker,
+            notify: { [weak self] title, body in
+                self?.ramGuard?.notifyInfo(title: title, body: body)
+            }
+        )
         menuBar = MenuBarController(
             settings: settings,
             metrics: metrics,
             tracker: tracker,
+            portTracker: portTracker,
             ramGuard: ramGuard,
             onOpenPopover: { [weak self] in
                 self?.sampleApps()
+                self?.samplePorts()
             }
         )
 
@@ -94,12 +104,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if t - lastSampleMs >= period {
             sampleApps()
         }
+
+        // Portlar faqat menyu ochiq turganda yangilanadi: fonda 0% ortiqcha yuklama.
+        if menuBar.isPopoverShown && (t - lastPortSampleMs >= 4_000.0) {
+            samplePorts()
+        }
     }
 
     private func sampleApps() {
         lastSampleMs = MetricsCollector.monotonicMs()
         Task { @MainActor [weak self] in
             await self?.tracker.sample()
+        }
+    }
+
+    private func samplePorts() {
+        lastPortSampleMs = MetricsCollector.monotonicMs()
+        Task { @MainActor [weak self] in
+            await self?.portTracker.sample()
         }
     }
 }

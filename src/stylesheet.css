@@ -27,3 +27,22 @@
 .puls-mode { padding: 7px 10px; border-radius: 8px; background-color: rgba(128,128,128,0.22); }
 .puls-mode:hover, .puls-mode:focus { background-color: rgba(128,128,128,0.38); }
 .puls-mode:checked { background-color: -st-accent-color; color: -st-accent-fg-color; }
+
+.puls-tabs { spacing: 6px; }
+.puls-port-toolbar { spacing: 6px; }
+.puls-search { padding: 6px 10px; border-radius: 8px; min-width: 170px; }
+.puls-filter-btn { padding: 6px 10px; font-size: 0.9em; }
+.puls-port-scroll { max-height: 290px; }
+.puls-port-list { spacing: 4px; }
+.puls-port-row { spacing: 10px; padding: 5px 6px; border-radius: 8px; }
+.puls-port-row:hover { background-color: rgba(128,128,128,0.14); }
+.puls-port-badge {
+    font-weight: bold;
+    font-feature-settings: "tnum";
+    min-width: 4.3em;
+    padding: 4px 7px;
+    border-radius: 6px;
+    background-color: rgba(128,128,128,0.2);
+    text-align: center;
+}
+

@@ -286,3 +286,269 @@ public func fmtIdle(_ ms: Double) -> String {
     }
     return "\(h / 24) kun oldin ishlatilgan"
 }
+
+// ---- Portlar mantig'i (Lokal TCP soketlar + Docker konteynerlar) ----
+
+public let EPHEMERAL_PORT = 32_768
+
+public func normalizeHost(_ raw: String) -> String {
+    var h = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if h.hasPrefix("[") && h.hasSuffix("]") && h.count >= 2 {
+        h = String(h.dropFirst().dropLast())
+    }
+    if let pct = h.firstIndex(of: "%") {
+        h = String(h[..<pct])
+    }
+    if h.isEmpty || h == "0.0.0.0" || h == "::" || h == "*" || h == "::ffff:0.0.0.0" {
+        return "0.0.0.0"
+    }
+    if h == "::1" || h.hasPrefix("127.") || h.lowercased().hasPrefix("::ffff:127.") {
+        return "127.0.0.1"
+    }
+    return h
+}
+
+public func projectFromCwd(_ cwd: String, home: String = "") -> String {
+    var clean = cwd
+    while clean.count > 1 && clean.hasSuffix("/") {
+        clean.removeLast()
+    }
+    var cleanHome = home
+    while cleanHome.count > 1 && cleanHome.hasSuffix("/") {
+        cleanHome.removeLast()
+    }
+    if clean.isEmpty || clean == "/" || clean == cleanHome ||
+       clean == "/tmp" || clean == "/private/tmp" || clean == "/var" || clean == "/usr" {
+        return ""
+    }
+    if let slash = clean.lastIndex(of: "/") {
+        return String(clean[clean.index(after: slash)...])
+    }
+    return clean
+}
+
+public struct DockerPortInfo: Equatable, Sendable {
+    public let port: Int
+    public let host: String
+    public let containerId: String
+    public let name: String
+    public let image: String
+    public let targetPort: Int
+
+    public init(port: Int, host: String, containerId: String, name: String, image: String, targetPort: Int) {
+        self.port = port
+        self.host = host
+        self.containerId = containerId
+        self.name = name
+        self.image = image
+        self.targetPort = targetPort
+    }
+}
+
+/// `docker ps --format '{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Ports}}'` natijasini ajratadi.
+public func parseDockerPorts(_ text: String) -> [Int: DockerPortInfo] {
+    var out: [Int: DockerPortInfo] = [:]
+    for line in text.split(whereSeparator: \.isNewline) {
+        let cols = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+        guard cols.count >= 4 else { continue }
+        let containerId = cols[0].trimmingCharacters(in: .whitespaces)
+        let name = cols[1].trimmingCharacters(in: .whitespaces)
+        let image = cols[2].trimmingCharacters(in: .whitespaces)
+        let portsStr = cols[3]
+        if containerId.isEmpty || portsStr.isEmpty { continue }
+
+        for rawPart in portsStr.split(separator: ",") {
+            let part = rawPart.trimmingCharacters(in: .whitespaces)
+            guard part.hasSuffix("/tcp"),
+                  let arrowRange = part.range(of: "->") else { continue }
+
+            let left = String(part[..<arrowRange.lowerBound])
+            let rightWithProto = String(part[arrowRange.upperBound...])
+            let right = String(rightWithProto.dropLast(4)) // "/tcp"
+
+            let hostPart: String
+            let portRangePart: String
+            if let colon = left.lastIndex(of: ":") {
+                hostPart = String(left[..<colon])
+                portRangePart = String(left[left.index(after: colon)...])
+            } else {
+                hostPart = "0.0.0.0"
+                portRangePart = left
+            }
+
+            let targetFirstStr = right.split(separator: "-").first.map(String.init) ?? right
+            guard let baseTarget = Int(targetFirstStr) else { continue }
+
+            let rangeBounds = portRangePart.split(separator: "-").compactMap { Int($0) }
+            guard let startPort = rangeBounds.first else { continue }
+            let endPort = rangeBounds.count > 1 ? rangeBounds[1] : startPort
+            guard startPort > 0, endPort >= startPort else { continue }
+
+            let host = normalizeHost(hostPart)
+            for offset in 0...min(63, endPort - startPort) {
+                let p = startPort + offset
+                let mergedHost = (out[p]?.host == "0.0.0.0") ? "0.0.0.0" : host
+                out[p] = DockerPortInfo(
+                    port: p,
+                    host: mergedHost,
+                    containerId: containerId,
+                    name: name,
+                    image: image,
+                    targetPort: baseTarget + offset
+                )
+            }
+        }
+    }
+    return out
+}
+
+public struct ListeningSocket: Equatable, Sendable {
+    public let port: Int
+    public let host: String
+    public let pid: Int32
+    public let comm: String
+
+    public init(port: Int, host: String, pid: Int32, comm: String) {
+        self.port = port
+        self.host = normalizeHost(host)
+        self.pid = pid
+        self.comm = comm
+    }
+}
+
+public struct PidPortMeta: Equatable, Sendable {
+    public var name: String?
+    public var project: String
+    public var ram: UInt64
+    public var start: UInt64
+    public var isProtected: Bool
+    public var isInternal: Bool
+
+    public init(
+        name: String? = nil,
+        project: String = "",
+        ram: UInt64 = 0,
+        start: UInt64 = 0,
+        isProtected: Bool = false,
+        isInternal: Bool = false
+    ) {
+        self.name = name
+        self.project = project
+        self.ram = ram
+        self.start = start
+        self.isProtected = isProtected
+        self.isInternal = isInternal
+    }
+}
+
+public enum PortKind: String, Equatable, Sendable {
+    case docker
+    case process
+    case system
+}
+
+public struct PortItem: Identifiable, Equatable, Sendable {
+    public var id: Int { port }
+    public let port: Int
+    public var host: String
+    public let kind: PortKind
+    public let name: String
+    public let project: String
+    public let image: String
+    public let targetPort: Int
+    public let pid: Int32
+    public let start: UInt64
+    public let containerId: String
+    public let ram: UInt64
+    public let isProtected: Bool
+    public let isPrimary: Bool
+    public let canStop: Bool
+}
+
+public func mergePorts(
+    sockets: [ListeningSocket],
+    dockerMap: [Int: DockerPortInfo],
+    metaByPid: [Int32: PidPortMeta] = [:]
+) -> [PortItem] {
+    var byPort: [Int: PortItem] = [:]
+
+    for (port, d) in dockerMap {
+        byPort[port] = PortItem(
+            port: port,
+            host: d.host,
+            kind: .docker,
+            name: d.name,
+            project: "",
+            image: d.image,
+            targetPort: d.targetPort,
+            pid: 0,
+            start: 0,
+            containerId: d.containerId,
+            ram: 0,
+            isProtected: false,
+            isPrimary: true,
+            canStop: true
+        )
+    }
+
+    for s in sockets {
+        if dockerMap[s.port] != nil {
+            continue
+        }
+        if var prev = byPort[s.port] {
+            let combinedHost = (prev.host == "0.0.0.0" || s.host == "0.0.0.0") ? "0.0.0.0" : s.host
+            if prev.pid > 0 || s.pid <= 0 {
+                prev.host = combinedHost
+                byPort[s.port] = prev
+                continue
+            }
+        }
+        let meta = s.pid > 0 ? metaByPid[s.pid] : nil
+        let hasPid = s.pid > 0
+        let isInternal = meta?.isInternal ?? false
+        let isProtected = meta?.isProtected ?? false
+        let resolvedName: String = {
+            if let n = meta?.name, !n.isEmpty { return n }
+            if !s.comm.isEmpty { return s.comm }
+            return hasPid ? "PID \(s.pid)" : "Tizim xizmati"
+        }()
+
+        byPort[s.port] = PortItem(
+            port: s.port,
+            host: (byPort[s.port]?.host == "0.0.0.0" || s.host == "0.0.0.0") ? "0.0.0.0" : s.host,
+            kind: hasPid ? .process : .system,
+            name: resolvedName,
+            project: meta?.project ?? "",
+            image: "",
+            targetPort: 0,
+            pid: s.pid,
+            start: meta?.start ?? 0,
+            containerId: "",
+            ram: meta?.ram ?? 0,
+            isProtected: isProtected,
+            isPrimary: hasPid && s.port < EPHEMERAL_PORT && !isInternal,
+            canStop: s.pid > 1 && !isProtected && !isInternal
+        )
+    }
+
+    return byPort.values.sorted { $0.port < $1.port }
+}
+
+public func filterPorts(_ ports: [PortItem], query: String = "", showAll: Bool = false) -> [PortItem] {
+    var q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if q.hasPrefix(":") {
+        q.removeFirst()
+    }
+    if q.isEmpty {
+        return showAll ? ports : ports.filter(\.isPrimary)
+    }
+    return ports.filter { p in
+        String(p.port).contains(q) ||
+        p.name.lowercased().contains(q) ||
+        p.project.lowercased().contains(q) ||
+        p.image.lowercased().contains(q) ||
+        p.host.lowercased().contains(q) ||
+        (p.pid > 0 && String(p.pid).contains(q))
+    }
+}
+

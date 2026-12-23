@@ -4,6 +4,8 @@
 #include <string.h>
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <sys/sysctl.h>
 #include <sys/resource.h>
 #include <sys/proc_info.h>
@@ -457,3 +459,159 @@ int32_t puls_read_audio_pids(int32_t **out_pids, bool *out_known) {
 void puls_free_pids(int32_t *pids) {
     free(pids);
 }
+
+// ---- Tinglanayotgan (LISTEN) TCP soketlar va jarayon ishchi papkasi (CWD) ----
+
+int32_t puls_read_listening_sockets(PulsRawSocket **out_sockets) {
+    if (!out_sockets) {
+        return 0;
+    }
+    *out_sockets = NULL;
+
+    int est = proc_listallpids(NULL, 0);
+    if (est <= 0) {
+        return 0;
+    }
+    int pidCap = est * 2 + 64;
+    pid_t *pids = (pid_t *)malloc((size_t)pidCap * sizeof(pid_t));
+    if (!pids) {
+        return 0;
+    }
+    int nPids = proc_listallpids(pids, pidCap * (int)sizeof(pid_t));
+    if (nPids <= 0) {
+        free(pids);
+        return 0;
+    }
+    if (nPids > pidCap) {
+        nPids = pidCap;
+    }
+
+    int32_t cap = 32;
+    int32_t count = 0;
+    PulsRawSocket *list = (PulsRawSocket *)calloc((size_t)cap, sizeof(PulsRawSocket));
+    if (!list) {
+        free(pids);
+        return 0;
+    }
+
+    for (int i = 0; i < nPids; i++) {
+        pid_t pid = pids[i];
+        if (pid <= 0) {
+            continue;
+        }
+        int fdBytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
+        if (fdBytes <= 0) {
+            continue;
+        }
+        struct proc_fdinfo *fds = (struct proc_fdinfo *)malloc((size_t)fdBytes);
+        if (!fds) {
+            continue;
+        }
+        int actual = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds, fdBytes);
+        if (actual <= 0) {
+            free(fds);
+            continue;
+        }
+        int fdCount = actual / (int)sizeof(struct proc_fdinfo);
+
+        bool metaLoaded = false;
+        int32_t ppid = 0;
+        uint64_t startSec = 0;
+        uint64_t physBytes = 0;
+        char comm[64];
+        char cwd[1024];
+        comm[0] = '\0';
+        cwd[0] = '\0';
+
+        for (int j = 0; j < fdCount; j++) {
+            if (fds[j].proc_fdtype != PROX_FDTYPE_SOCKET) {
+                continue;
+            }
+            struct socket_fdinfo si;
+            int rc = proc_pidfdinfo(pid, fds[j].proc_fd, PROC_PIDFDSOCKETINFO, &si, (int)sizeof(si));
+            if (rc < (int)sizeof(si)) {
+                continue;
+            }
+            if (si.psi.soi_kind != SOCKINFO_TCP) {
+                continue;
+            }
+            if (si.psi.soi_proto.pri_tcp.tcpsi_state != TSI_S_LISTEN) {
+                continue;
+            }
+            int port = (int)ntohs((uint16_t)si.psi.soi_proto.pri_tcp.tcpsi_ini.insi_lport);
+            if (port <= 0 || port > 65535) {
+                continue;
+            }
+
+            if (!metaLoaded) {
+                metaLoaded = true;
+                struct proc_bsdinfo bsd;
+                if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, PROC_PIDTBSDINFO_SIZE) == PROC_PIDTBSDINFO_SIZE) {
+                    ppid = (int32_t)bsd.pbi_ppid;
+                    startSec = bsd.pbi_start_tvsec;
+                    strncpy(comm, bsd.pbi_name[0] ? bsd.pbi_name : bsd.pbi_comm, sizeof(comm) - 1);
+                    comm[sizeof(comm) - 1] = '\0';
+                }
+                if (comm[0] == '\0') {
+                    proc_name(pid, comm, (uint32_t)(sizeof(comm) - 1));
+                    comm[sizeof(comm) - 1] = '\0';
+                }
+                rusage_info_v2 ri;
+                if (proc_pid_rusage(pid, RUSAGE_INFO_V2, (rusage_info_t *)&ri) == 0) {
+                    physBytes = ri.ri_phys_footprint;
+                }
+                struct proc_vnodepathinfo vpi;
+                if (proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &vpi, (int)sizeof(vpi)) == (int)sizeof(vpi)) {
+                    strncpy(cwd, vpi.pvi_cdir.vip_path, sizeof(cwd) - 1);
+                    cwd[sizeof(cwd) - 1] = '\0';
+                }
+            }
+
+            if (count >= cap) {
+                int32_t newCap = cap * 2;
+                PulsRawSocket *grown = (PulsRawSocket *)realloc(list, (size_t)newCap * sizeof(PulsRawSocket));
+                if (!grown) {
+                    break;
+                }
+                list = grown;
+                cap = newCap;
+            }
+
+            PulsRawSocket *entry = &list[count++];
+            memset(entry, 0, sizeof(*entry));
+            entry->port = (int32_t)port;
+            entry->pid = (int32_t)pid;
+            entry->ppid = ppid;
+            entry->start_sec = startSec;
+            entry->phys_bytes = physBytes;
+            strncpy(entry->comm, comm, sizeof(entry->comm) - 1);
+            strncpy(entry->cwd, cwd, sizeof(entry->cwd) - 1);
+
+            uint8_t vflag = si.psi.soi_proto.pri_tcp.tcpsi_ini.insi_vflag;
+            if ((vflag & INI_IPV4) != 0) {
+                inet_ntop(AF_INET,
+                          &si.psi.soi_proto.pri_tcp.tcpsi_ini.insi_laddr.ina_46.i46a_addr4,
+                          entry->host,
+                          (socklen_t)sizeof(entry->host));
+            } else if ((vflag & INI_IPV6) != 0) {
+                inet_ntop(AF_INET6,
+                          &si.psi.soi_proto.pri_tcp.tcpsi_ini.insi_laddr.ina_6,
+                          entry->host,
+                          (socklen_t)sizeof(entry->host));
+            } else {
+                strncpy(entry->host, "0.0.0.0", sizeof(entry->host) - 1);
+            }
+        }
+
+        free(fds);
+    }
+
+    free(pids);
+    *out_sockets = list;
+    return count;
+}
+
+void puls_free_sockets(PulsRawSocket *sockets) {
+    free(sockets);
+}
+

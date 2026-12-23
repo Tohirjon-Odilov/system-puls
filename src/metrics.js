@@ -4,6 +4,7 @@ import GLib from 'gi://GLib';
 import {parseMeminfo, parseCpu, cpuPercent, parsePsi, parseNetDev} from './core.js';
 
 Gio._promisify(Gio.File.prototype, 'query_filesystem_info_async');
+Gio._promisify(Gio.Subprocess.prototype, 'communicate_async');
 
 const decoder = new TextDecoder();
 
@@ -13,6 +14,13 @@ export function read(path) {
     } catch {
         return '';
     }
+}
+
+export async function run(argv, cancellable) {
+    const proc = Gio.Subprocess.new(argv,
+        Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+    const [out] = await proc.communicate_async(null, cancellable);
+    return decoder.decode(out.toArray());
 }
 
 function findTempSensor() {

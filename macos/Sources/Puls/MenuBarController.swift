@@ -24,6 +24,7 @@ public final class MenuBarController: NSObject {
         settings: PulsSettings,
         metrics: MetricsCollector,
         tracker: AppTracker,
+        portTracker: PortTracker,
         ramGuard: Guard,
         onOpenPopover: @escaping () -> Void
     ) {
@@ -43,6 +44,7 @@ public final class MenuBarController: NSObject {
             settings: settings,
             metrics: metrics,
             tracker: tracker,
+            portTracker: portTracker,
             ramGuard: ramGuard,
             session: session,
             onOpenPreferences: { [weak self] in self?.openPreferences() },

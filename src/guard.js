@@ -240,6 +240,11 @@ export class Guard {
         }
     }
 
+    notify(title, body) {
+        if (!this._pending)
+            this._notify(title, body);
+    }
+
     _notify(title, body, {urgency = MessageTray.Urgency.NORMAL, actions = [], onDismiss = null} = {}) {
         this._clearNote();
         if (!this._source) {
